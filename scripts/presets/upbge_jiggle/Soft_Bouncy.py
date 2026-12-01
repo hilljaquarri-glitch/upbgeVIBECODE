@@ -1,0 +1,15 @@
+jiggle = __import__('bge_jiggle_bones').preset_target()
+jiggle.mass = 0.4
+jiggle.friction = 2.0
+jiggle.damping = 3.0
+jiggle.strength = 0.8
+jiggle.stiffness = 0.9
+jiggle.speed = 1.0
+jiggle.bending = 0.2
+jiggle.elasticity = 0.1
+jiggle.influence = 1.0
+jiggle.gravity = 0.3
+jiggle.allow_stretch = True
+jiggle.chain_mode = False
+jiggle.dynamic_parent = True
+jiggle.debug = False

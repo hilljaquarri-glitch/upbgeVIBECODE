@@ -67,6 +67,10 @@
 #include "xr/wm_xr.hh"
 
 #include "BL_ArmatureObject.h"
+#include "BL_JiggleBones.h"
+
+#include <algorithm>
+#include <cmath>
 #include "BL_Converter.h"
 #include "BL_DataConversion.h"
 #include "BL_SceneConverter.h"
@@ -2570,6 +2574,38 @@ void KX_Scene::UpdateAnimations(double curtime)
     if (!gameobj->IsActionsSuspended()) {
       gameobj->UpdateActionManager(curtime, true);
     }
+  }
+
+  /* Real-time jiggle bones, evaluated after actions so they layer on top of animation.
+   * Runs for every armature that has at least one bone with Bone Dynamics enabled,
+   * whether or not an action is playing. */
+  std::vector<BL_JiggleCollider> jiggleColliders;
+  bool collidersGathered = false;
+  for (KX_GameObject *gameobj : GetObjectList()) {
+    if (gameobj->GetGameObjectType() != SCA_IObject::OBJ_ARMATURE) {
+      continue;
+    }
+    BL_ArmatureObject *arm = static_cast<BL_ArmatureObject *>(gameobj);
+    if (!arm->HasJiggle()) {
+      continue;
+    }
+    if (!collidersGathered) {
+      collidersGathered = true;
+      for (KX_GameObject *other : GetObjectList()) {
+        EXP_Value *prop = other->GetProperty("jiggle_collider");
+        if (!prop) {
+          continue;
+        }
+        const MT_Vector3 &sc = other->NodeGetWorldScaling();
+        const float maxScale = std::max({std::fabs(float(sc[0])),
+                                         std::fabs(float(sc[1])),
+                                         std::fabs(float(sc[2]))});
+        float radius = float(prop->GetNumber());
+        radius = (radius > 0.0f ? radius : 1.0f) * maxScale;
+        jiggleColliders.push_back({other->NodeGetWorldPosition(), radius});
+      }
+    }
+    arm->UpdateJiggle(curtime, jiggleColliders);
   }
 }
 

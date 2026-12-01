@@ -36,6 +36,7 @@
 
 #include "BL_ArmatureChannel.h"
 #include "BL_ArmatureConstraint.h"
+#include "BL_JiggleBones.h"
 #include "KX_GameObject.h"
 
 #include <unordered_map>
@@ -79,6 +80,11 @@ class BL_ArmatureObject : public KX_GameObject {
 
   double m_lastapplyframe;
 
+  /// Real-time jiggle bones solver, nullptr when the armature has no jiggle bone.
+  /// Raw pointer on purpose: replicas are copy-constructed and get their own in ProcessReplica.
+  BL_JiggleBones *m_jiggle;
+  bool m_jiggleChecked;
+
  public:
   BL_ArmatureObject();
   virtual ~BL_ArmatureObject();
@@ -102,6 +108,17 @@ class BL_ArmatureObject : public KX_GameObject {
   void BlendInPose(blender::bPose *blend_pose, float weight, short mode);
 
   bool UpdateTimestep(double curtime);
+
+  /// Jiggle bones: lazily created on first call. Returns true if this armature has jiggle bones.
+  bool HasJiggle();
+  /// Step jiggle bones physics, called every frame by KX_Scene::UpdateAnimations after actions.
+  void UpdateJiggle(double curtime, const std::vector<BL_JiggleCollider> &colliders);
+  /// Snap jiggle particles back to the animated pose (python: resetJiggle()).
+  void ResetJiggle();
+  /// Immediately evaluate pose matrices from the current channel values.
+  void EvaluatePoseNow();
+  /// Tag the armature so CPU skinned meshes get the new pose.
+  void TagPoseUpdate();
 
   blender::Object *GetArmatureObject();
   blender::Object *GetOrigArmatureObject();
@@ -143,6 +160,7 @@ class BL_ArmatureObject : public KX_GameObject {
                                        const EXP_PYATTRIBUTE_DEF *attrdef);
   EXP_PYMETHOD_DOC_NOARGS(BL_ArmatureObject, update);
   EXP_PYMETHOD_DOC_NOARGS(BL_ArmatureObject, draw);
+  EXP_PYMETHOD_DOC_NOARGS(BL_ArmatureObject, resetJiggle);
 
 #endif /* WITH_PYTHON */
 };

@@ -46,6 +46,7 @@
 #include "DEG_depsgraph_query.hh"
 #include "DNA_mesh_types.h"
 #include "DNA_meshdata_types.h"
+#include "DNA_object_types.h"
 #include "DNA_scene_types.h"
 #include "RNA_access.hh"
 
@@ -123,7 +124,12 @@ void BL_ArmatureObject::GameBlendPose(blender::bPose *dst, blender::bPose *src, 
 }
 
 BL_ArmatureObject::BL_ArmatureObject()
-    : KX_GameObject(), m_lastframe(0.0), m_drawDebug(false), m_lastapplyframe(0.0)
+    : KX_GameObject(),
+      m_lastframe(0.0),
+      m_drawDebug(false),
+      m_lastapplyframe(0.0),
+      m_jiggle(nullptr),
+      m_jiggleChecked(false)
 {
   m_controlledConstraints = new EXP_ListValue<BL_ArmatureConstraint>();
   m_poseChannels = nullptr;
@@ -133,6 +139,9 @@ BL_ArmatureObject::BL_ArmatureObject()
 
 BL_ArmatureObject::~BL_ArmatureObject()
 {
+  delete m_jiggle;
+  m_jiggle = nullptr;
+
   m_poseChannels->Release();
   m_poseChannels = nullptr;
   m_controlledConstraints->Release();
@@ -372,6 +381,10 @@ void BL_ArmatureObject::ProcessReplica()
   m_objArma = m_pBlenderObject;
 
   LoadChannels();
+
+  /* The jiggle state belongs to the original, each replica simulates on its own. */
+  m_jiggle = nullptr;
+  m_jiggleChecked = false;
 }
 
 int BL_ArmatureObject::GetGameObjectType() const
@@ -470,6 +483,49 @@ bool BL_ArmatureObject::UpdateTimestep(double curtime)
   }
 
   return false;
+}
+
+bool BL_ArmatureObject::HasJiggle()
+{
+  if (!m_jiggleChecked) {
+    m_jiggleChecked = true;
+    m_jiggle = BL_JiggleBones::Create(m_objArma);
+  }
+  return m_jiggle != nullptr;
+}
+
+void BL_ArmatureObject::UpdateJiggle(double curtime,
+                                     const std::vector<BL_JiggleCollider> &colliders)
+{
+  if (HasJiggle()) {
+    m_jiggle->Step(this, curtime, colliders);
+  }
+}
+
+void BL_ArmatureObject::ResetJiggle()
+{
+  if (m_jiggle) {
+    m_jiggle->Reset();
+  }
+}
+
+void BL_ArmatureObject::EvaluatePoseNow()
+{
+  if (!m_objArma || !m_objArma->pose) {
+    return;
+  }
+  blender::bContext *C = KX_GetActiveEngine()->GetContext();
+  blender::Depsgraph *depsgraph = CTX_data_depsgraph_pointer(C);
+  BKE_pose_where_is(depsgraph, GetScene()->GetBlenderScene(), m_objArma);
+}
+
+void BL_ArmatureObject::TagPoseUpdate()
+{
+  if (!m_objArma) {
+    return;
+  }
+  GetScene()->AppendToIdsToUpdate(
+      &m_objArma->id, ID_RECALC_TRANSFORM, m_objArma->gameflag & OB_OVERLAY_COLLECTION);
 }
 
 blender::Object *BL_ArmatureObject::GetArmatureObject()
@@ -613,6 +669,7 @@ PyTypeObject BL_ArmatureObject::Type = {PyVarObject_HEAD_INIT(nullptr, 0) "BL_Ar
 PyMethodDef BL_ArmatureObject::Methods[] = {
     EXP_PYMETHODTABLE_NOARGS(BL_ArmatureObject, update),
     EXP_PYMETHODTABLE_NOARGS(BL_ArmatureObject, draw),
+    EXP_PYMETHODTABLE_NOARGS(BL_ArmatureObject, resetJiggle),
     {nullptr, nullptr}  // Sentinel
 };
 
@@ -654,6 +711,15 @@ EXP_PYMETHODDEF_DOC_NOARGS(BL_ArmatureObject, draw, "Draw Debug Armature")
   /* Armature bones are updated later, so we only set to true a flag
    * to request a debug draw later in ApplyPose after updating bones. */
   m_drawDebug = true;
+  Py_RETURN_NONE;
+}
+
+EXP_PYMETHODDEF_DOC_NOARGS(BL_ArmatureObject,
+                           resetJiggle,
+                           "resetJiggle()\n"
+                           "Snap jiggle bones back onto the animated pose (use after teleporting).\n")
+{
+  ResetJiggle();
   Py_RETURN_NONE;
 }
 

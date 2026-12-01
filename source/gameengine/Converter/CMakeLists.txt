@@ -60,6 +60,7 @@ set(SRC
   BL_ArmatureChannel.cpp
   BL_ArmatureConstraint.cpp
   BL_ArmatureObject.cpp
+  BL_JiggleBones.cpp
   BL_Converter.cpp
   BL_ConvertActuators.cpp
   BL_ConvertControllers.cpp
@@ -74,6 +75,7 @@ set(SRC
   BL_ArmatureChannel.h
   BL_ArmatureConstraint.h
   BL_ArmatureObject.h
+  BL_JiggleBones.h
   BL_Converter.h
   BL_ConvertActuators.h
   BL_ConvertControllers.h
