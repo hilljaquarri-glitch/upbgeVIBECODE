@@ -248,7 +248,7 @@ void BL_JiggleBones::RawBasis::Read(const bPoseChannel *pchan)
   memcpy(eul, pchan->eul, sizeof(eul));
   memcpy(axis, pchan->rotAxis, sizeof(axis));
   angle = pchan->rotAngle;
-  memcpy(size, pchan->size, sizeof(size));
+  memcpy(size, pchan->scale, sizeof(size));
 }
 
 void BL_JiggleBones::RawBasis::Write(bPoseChannel *pchan) const
@@ -257,7 +257,7 @@ void BL_JiggleBones::RawBasis::Write(bPoseChannel *pchan) const
   memcpy(pchan->eul, eul, sizeof(eul));
   memcpy(pchan->rotAxis, axis, sizeof(axis));
   pchan->rotAngle = angle;
-  memcpy(pchan->size, size, sizeof(size));
+  memcpy(pchan->scale, size, sizeof(size));
 }
 
 bool BL_JiggleBones::RawBasis::Equals(const bPoseChannel *pchan) const
@@ -265,7 +265,7 @@ bool BL_JiggleBones::RawBasis::Equals(const bPoseChannel *pchan) const
   return memcmp(quat, pchan->quat, sizeof(quat)) == 0 &&
          memcmp(eul, pchan->eul, sizeof(eul)) == 0 &&
          memcmp(axis, pchan->rotAxis, sizeof(axis)) == 0 && angle == pchan->rotAngle &&
-         memcmp(size, pchan->size, sizeof(size)) == 0;
+         memcmp(size, pchan->scale, sizeof(size)) == 0;
 }
 
 /** \} */
@@ -583,7 +583,7 @@ void BL_JiggleBones::Step(BL_ArmatureObject *owner,
 
     if (s.allow_stretch) {
       const float ratio = len(p - head) / restLen;
-      pchan->size[1] = b.pre.size[1] * ratio;
+      pchan->scale[1] = b.pre.size[1] * ratio;
     }
 
     b.written.Read(pchan);
