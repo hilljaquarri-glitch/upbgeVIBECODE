@@ -82,6 +82,7 @@ class KX_GameHair {
   std::vector<float> m_prev;
   std::vector<float> m_target;
   std::vector<float> m_prevTarget;
+  std::vector<float> m_pointStiffness; /* per point multiplier from "hair_stiffness" */
 
   double m_lastTime = 0.0;
   bool m_hasTime = false;

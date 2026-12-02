@@ -5,6 +5,9 @@ UPBGE Game Hair - real-time strand hair physics for Blender hair (Curves objects
 Simulated by the game engine every frame (source/gameengine/Ketsji/KX_GameHair.cpp).
 Nothing is baked.
 
+Per point stiffness: Edit Mode on the hair > select points > Point Stiffness buttons.
+Stored in the float point attribute "hair_stiffness" (0 = loose, 1 = full Stiffness).
+
 Workflow:
   1. Make hair the modern way: select the head mesh > Add > Curves > Empty Hair (or
      convert old particle hair with "Convert Particle Hair" below), groom it.
@@ -192,6 +195,109 @@ class UPBGE_OT_hair_reset(_HairOp, Operator):
 
 
 # ---------------------------------------------------------------------------
+# Per point stiffness (Edit Mode)
+# ---------------------------------------------------------------------------
+
+STIFF_ATTR = "hair_stiffness"
+
+
+def _ensure_stiffness_attribute(curves):
+    attr = curves.attributes.get(STIFF_ATTR)
+    if attr is not None and (attr.domain != 'POINT' or attr.data_type != 'FLOAT'):
+        curves.attributes.remove(attr)
+        attr = None
+    if attr is None:
+        attr = curves.attributes.new(STIFF_ATTR, 'FLOAT', 'POINT')
+        attr.data.foreach_set("value", [1.0] * len(attr.data))
+    return attr
+
+
+def _selected_point_mask(curves):
+    """Per point selection (True = selected). Missing selection means everything."""
+    npoints = len(curves.points)
+    sel = curves.attributes.get(".selection")
+    if sel is None:
+        return [True] * npoints
+    vals = [0.0] * len(sel.data)
+    sel.data.foreach_get("value", vals)
+    if sel.domain == 'POINT':
+        return [bool(v) for v in vals]
+    # Curve domain selection: expand to the points of each selected curve.
+    offsets = [0] * len(curves.curve_offset_data)
+    curves.curve_offset_data.foreach_get("value", offsets)
+    mask = [False] * npoints
+    for ci, v in enumerate(vals):
+        if v:
+            for pi in range(offsets[ci], offsets[ci + 1]):
+                mask[pi] = True
+    return mask
+
+
+class UPBGE_OT_hair_stiffness_set(Operator):
+    """Set the Game Hair stiffness of the selected hair points (Edit Mode).
+    0 = loose, 1 = full Stiffness. Multiplies the Stiffness slider"""
+    bl_idname = "upbge.hair_stiffness_set"
+    bl_label = "Set Point Stiffness"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    value: FloatProperty(name="Stiffness", default=1.0, min=0.0, max=1.0, subtype='FACTOR')
+    gradient: BoolProperty(
+        name="Root to Tip Gradient",
+        description="Fade from the value at the root to 0 at the tip on the selected points",
+        default=False,
+    )
+
+    @classmethod
+    def poll(cls, context):
+        ob = context.object
+        return ob is not None and ob.type == 'CURVES' and context.mode == 'EDIT_CURVES'
+
+    def execute(self, context):
+        curves = context.object.data
+        attr = _ensure_stiffness_attribute(curves)
+        values = [1.0] * len(attr.data)
+        attr.data.foreach_get("value", values)
+        mask = _selected_point_mask(curves)
+
+        offsets = [0] * len(curves.curve_offset_data)
+        curves.curve_offset_data.foreach_get("value", offsets)
+        count = 0
+        for ci in range(len(offsets) - 1):
+            first, last = offsets[ci], offsets[ci + 1]
+            n = last - first
+            for k, pi in enumerate(range(first, last)):
+                if not mask[pi]:
+                    continue
+                v = self.value
+                if self.gradient and n > 1:
+                    v *= 1.0 - k / (n - 1)
+                values[pi] = v
+                count += 1
+        attr.data.foreach_set("value", values)
+        curves.update_tag()
+        self.report({'INFO'}, "Stiffness %.2f set on %d point(s)" % (self.value, count))
+        return {'FINISHED'}
+
+
+class UPBGE_OT_hair_stiffness_clear(Operator):
+    """Remove the per point stiffness (every point uses the Stiffness slider again)"""
+    bl_idname = "upbge.hair_stiffness_clear"
+    bl_label = "Clear Point Stiffness"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        ob = context.object
+        return ob is not None and ob.type == 'CURVES' and STIFF_ATTR in ob.data.attributes
+
+    def execute(self, context):
+        curves = context.object.data
+        curves.attributes.remove(curves.attributes[STIFF_ATTR])
+        curves.update_tag()
+        return {'FINISHED'}
+
+
+# ---------------------------------------------------------------------------
 # UI
 # ---------------------------------------------------------------------------
 
@@ -237,6 +343,21 @@ def draw_game_hair(layout, context):
     for name in ("stiffness", "tip_softness", "damping", "air_drag", "gravity",
                  "follow_damping"):
         box.prop(s, name)
+
+    box = layout.column(align=True)
+    box.active = s.enabled
+    box.box().label(text="Point Stiffness")
+    if context.mode == 'EDIT_CURVES':
+        row = box.row(align=True)
+        for v in (0.0, 0.25, 0.5, 0.75, 1.0):
+            row.operator("upbge.hair_stiffness_set", text="%g" % v).value = v
+        op = box.operator("upbge.hair_stiffness_set", text="Root to Tip Gradient")
+        op.value = 1.0
+        op.gradient = True
+    else:
+        box.label(text="Edit Mode: select points, set stiffness", icon='INFO')
+    if STIFF_ATTR in ob.data.attributes:
+        box.operator("upbge.hair_stiffness_clear", icon='X')
 
     box = layout.column(align=True)
     box.active = s.enabled
@@ -293,6 +414,8 @@ classes = (
     UPBGE_OT_hair_add,
     UPBGE_OT_hair_remove,
     UPBGE_OT_hair_reset,
+    UPBGE_OT_hair_stiffness_set,
+    UPBGE_OT_hair_stiffness_clear,
     UPBGE_PT_game_hair_view3d,
     UPBGE_PT_game_hair_physics,
 )

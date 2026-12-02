@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "BKE_attribute.hh"
 #include "BKE_curves.hh"
 #include "BKE_idprop.hh"
 #include "BLI_task.hh"
@@ -210,6 +211,21 @@ void KX_GameHair::Step(KX_GameObject *owner,
 
   const OffsetIndices<int> points_by_curve = curves.points_by_curve();
 
+  /* Optional per point stiffness multiplier set in Edit Mode (attribute "hair_stiffness",
+   * 0..1, default 1). Interpolated children inherit it from their guides. */
+  m_pointStiffness.resize(size_t(numPoints));
+  {
+    const bke::AttributeAccessor attributes = curves.attributes();
+    const VArray<float> stiffAttr =
+        attributes.lookup_or_default<float>("hair_stiffness", bke::AttrDomain::Point, 1.0f)
+            .varray;
+    threading::parallel_for(IndexRange(numPoints), 8192, [&](const IndexRange range) {
+      for (const int64_t i : range) {
+        m_pointStiffness[size_t(i)] = std::clamp(stiffAttr[i], 0.0f, 1.0f);
+      }
+    });
+  }
+
   if (dt > 0.0f) {
     const int substeps = std::clamp(int(std::ceil(dt / (1.0f / 90.0f))), 1, 4);
     const float h = dt / float(substeps);
@@ -275,7 +291,8 @@ void KX_GameHair::Step(KX_GameObject *owner,
             const float u = float(j) / float(n - 1);
             /* Frame rate independent: `stiffness` is the fraction of the offset to the styled
              * shape recovered per 1/60 s at the root (scaled down so 1.0 = very stiff). */
-            const float kFrame = 0.25f * stiff * stiff * (1.0f - tipSoft * u);
+            const float sj = stiff * m_pointStiffness[size_t(first + j)];
+            const float kFrame = 0.25f * sj * sj * (1.0f - tipSoft * u);
             const float kj = 1.0f - std::pow(1.0f - std::min(kFrame, 0.99f), h * 60.0f);
             if (kj > 0.0f) {
               float tg[3];
