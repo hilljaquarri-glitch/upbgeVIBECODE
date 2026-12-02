@@ -517,12 +517,19 @@ void BL_JiggleBones::Step(BL_ArmatureObject *owner,
 
         /* Sphere colliders. */
         for (const BL_JiggleCollider &col : colliders) {
-          V3 cc{float(col.center[0]), float(col.center[1]), float(col.center[2])};
+          V3 ca{float(col.start[0]), float(col.start[1]), float(col.start[2])};
+          V3 cb{float(col.end[0]), float(col.end[1]), float(col.end[2])};
           float r = col.radius;
           if (!ws) {
-            cc = to_arm(cc);
+            ca = to_arm(ca);
+            cb = to_arm(cb);
             r /= maxScale;
           }
+          /* Closest point on the capsule segment (a sphere has ca == cb). */
+          const V3 ab = cb - ca;
+          const float ab2 = dot(ab, ab);
+          const float t = (ab2 > 1e-12f) ? std::clamp(dot(p - ca, ab) / ab2, 0.0f, 1.0f) : 0.0f;
+          const V3 cc = ca + ab * t;
           const V3 d = p - cc;
           const float dl = len(d);
           if (dl < r && dl > 1e-7f) {

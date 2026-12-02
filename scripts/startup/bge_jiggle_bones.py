@@ -507,6 +507,8 @@ def draw_bone_dynamics(layout, context):
     col.operator("upbge.jiggle_reset")
     col.operator("upbge.jiggle_bake")
     col.operator("upbge.jiggle_transfer")
+    if hasattr(bpy.types, "UPBGE_OT_add_capsule_colliders"):
+        col.operator("upbge.add_capsule_colliders", icon='MESH_CYLINDER')
 
     col = layout.column(align=True)
     col.active = s.enabled

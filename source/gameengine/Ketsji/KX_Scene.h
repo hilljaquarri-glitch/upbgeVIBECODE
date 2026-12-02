@@ -142,6 +142,9 @@ class KX_Scene : public KX_PythonProxy, public SCA_IScene {
   std::map<blender::Object *, std::vector<KX_GameObject *>> m_upbgeDupliByBase;
   std::map<blender::Object *, int> m_upbgeDupliNextId;
   bool m_taaResetRequested = false;
+  /// Frame time of the last game cloth step (cloth steps once per frame, not per render pass).
+  double m_lastClothTime = -1.0;
+  bool m_clothStepPending = false;
   /*************************************************/
 
   RAS_BucketManager *m_bucketmanager;
@@ -423,6 +426,10 @@ class KX_Scene : public KX_PythonProxy, public SCA_IScene {
   void LogicBeginFrame(double curtime, double framestep);
   void LogicUpdateFrame(double curtime);
   void UpdateAnimations(double curtime);
+  /// Gather sphere/capsule colliders used by jiggle bones and game cloth.
+  void GatherPhysicsColliders(std::vector<struct BL_JiggleCollider> &colliders);
+  /// Step real-time game cloth right after depsgraph evaluation (once per frame).
+  void UpdateGameCloth(blender::Depsgraph *depsgraph, bool before_depsgraph_update);
 
   void LogicEndFrame();
 

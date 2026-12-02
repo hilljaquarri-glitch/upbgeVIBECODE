@@ -68,6 +68,7 @@
 
 #include "BL_ArmatureObject.h"
 #include "BL_JiggleBones.h"
+#include "KX_GameCloth.h"
 
 #include <algorithm>
 #include <cmath>
@@ -872,7 +873,11 @@ void KX_Scene::UpdateDepsgraph(blender::Main *bmain,
   BKE_scene_view_layers_synced_ensure(*bmain, scene);
   /* We need the changes to be flushed before each draw loop! */
   blender::Depsgraph *depsgraph = CTX_data_depsgraph_pointer(KX_GetActiveEngine()->GetContext());
+  /* Game cloth: request fresh skinned positions once per frame. */
+  UpdateGameCloth(depsgraph, true);
   BKE_scene_graph_update_tagged(depsgraph, bmain);
+  /* Game cloth: simulate on top of the freshly deformed meshes, before drawing. */
+  UpdateGameCloth(depsgraph, false);
 
   UpdateUpbgeDupliTransforms(depsgraph, is_last_render_pass);
 
@@ -2568,6 +2573,75 @@ void KX_Scene::AddAnimatedObject(KX_GameObject *gameobj)
   CM_ListAddIfNotFound(m_animatedlist, gameobj);
 }
 
+void KX_Scene::UpdateGameCloth(blender::Depsgraph *depsgraph, bool before_depsgraph_update)
+{
+  if (before_depsgraph_update) {
+    const double frameTime = KX_GetActiveEngine()->GetFrameTime();
+    m_clothStepPending = (frameTime != m_lastClothTime);
+    if (!m_clothStepPending) {
+      return;
+    }
+    m_lastClothTime = frameTime;
+    /* Re-evaluate cloth meshes so the cloth input is this frame's skinned pose and not our
+     * previous output. */
+    for (KX_GameObject *gameobj : GetObjectList()) {
+      if (gameobj->HasGameCloth()) {
+        DEG_id_tag_update(&gameobj->GetBlenderObject()->id, ID_RECALC_GEOMETRY);
+      }
+    }
+    return;
+  }
+
+  if (!m_clothStepPending) {
+    return;
+  }
+  m_clothStepPending = false;
+
+  std::vector<BL_JiggleCollider> colliders;
+  bool collidersGathered = false;
+  for (KX_GameObject *gameobj : GetObjectList()) {
+    if (!gameobj->HasGameCloth()) {
+      continue;
+    }
+    if (!collidersGathered) {
+      collidersGathered = true;
+      GatherPhysicsColliders(colliders);
+    }
+    gameobj->GetGameCloth()->Step(gameobj, depsgraph, m_lastClothTime, colliders);
+  }
+}
+
+void KX_Scene::GatherPhysicsColliders(std::vector<BL_JiggleCollider> &colliders)
+{
+  /* Game objects used as colliders by jiggle bones and game cloth.
+   * - `jiggle_collider` (float): sphere. Radius = value * max scale (0 = 1 * max scale).
+   * - `capsule_collider` (float): capsule along the object local Z axis, from -Z scale to
+   *   +Z scale (matches the default 2 units deep cylinder). Radius = value (world units),
+   *   0 = object X scale. */
+  colliders.clear();
+  for (KX_GameObject *other : GetObjectList()) {
+    const MT_Vector3 &sc = other->NodeGetWorldScaling();
+    const MT_Vector3 &pos = other->NodeGetWorldPosition();
+    if (EXP_Value *prop = other->GetProperty("jiggle_collider")) {
+      const float maxScale = std::max(
+          {std::fabs(float(sc[0])), std::fabs(float(sc[1])), std::fabs(float(sc[2]))});
+      float radius = float(prop->GetNumber());
+      radius = (radius > 0.0f ? radius : 1.0f) * maxScale;
+      colliders.push_back({pos, pos, radius});
+    }
+    if (EXP_Value *prop = other->GetProperty("capsule_collider")) {
+      const MT_Matrix3x3 &ori = other->NodeGetWorldOrientation();
+      const MT_Vector3 axis(ori[0][2], ori[1][2], ori[2][2]); /* local Z in world */
+      const MT_Vector3 half = axis * std::fabs(sc[2]);
+      float radius = float(prop->GetNumber());
+      if (radius <= 0.0f) {
+        radius = std::fabs(float(sc[0]));
+      }
+      colliders.push_back({pos - half, pos + half, radius});
+    }
+  }
+}
+
 void KX_Scene::UpdateAnimations(double curtime)
 {
   for (KX_GameObject *gameobj : m_animatedlist) {
@@ -2591,19 +2665,7 @@ void KX_Scene::UpdateAnimations(double curtime)
     }
     if (!collidersGathered) {
       collidersGathered = true;
-      for (KX_GameObject *other : GetObjectList()) {
-        EXP_Value *prop = other->GetProperty("jiggle_collider");
-        if (!prop) {
-          continue;
-        }
-        const MT_Vector3 &sc = other->NodeGetWorldScaling();
-        const float maxScale = std::max({std::fabs(float(sc[0])),
-                                         std::fabs(float(sc[1])),
-                                         std::fabs(float(sc[2]))});
-        float radius = float(prop->GetNumber());
-        radius = (radius > 0.0f ? radius : 1.0f) * maxScale;
-        jiggleColliders.push_back({other->NodeGetWorldPosition(), radius});
-      }
+      GatherPhysicsColliders(jiggleColliders);
     }
     arm->UpdateJiggle(curtime, jiggleColliders);
   }

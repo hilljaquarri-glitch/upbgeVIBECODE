@@ -82,6 +82,8 @@ void KX_GameObject_Mathutils_Callback_Init(void);
 /**
  * KX_GameObject is the main class for dynamic objects.
  */
+class KX_GameCloth;
+
 class KX_GameObject : public SCA_IObject {
   Py_Header
 
@@ -107,6 +109,9 @@ class KX_GameObject : public SCA_IObject {
   /* EEVEE INTEGRATION */
   bool m_isReplica;
   bool m_forceIgnoreParentTx;
+  /// Real-time game cloth state, lazily created when the object has Game Cloth enabled.
+  KX_GameCloth *m_gameCloth = nullptr;
+  bool m_gameClothChecked = false;
   short m_previousLodLevel;
   bool m_isUpbgeDupliBase;
   bool m_isUpbgeDupliInstance;
@@ -366,6 +371,13 @@ class KX_GameObject : public SCA_IObject {
   KX_GameObject();
 
   virtual ~KX_GameObject();
+
+  /// True if this object is a mesh with Game Cloth enabled (lazily checked once).
+  bool HasGameCloth();
+  KX_GameCloth *GetGameCloth()
+  {
+    return m_gameCloth;
+  }
 
   /**
    * \section Stuff which is here due to poor design.

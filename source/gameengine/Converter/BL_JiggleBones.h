@@ -36,9 +36,12 @@ struct bPoseChannel;
 
 class BL_ArmatureObject;
 
-/** Sphere collider gathered from game objects having a `jiggle_collider` property. */
+/** Sphere or capsule collider, gathered from game objects having a `jiggle_collider`
+ * (sphere) or `capsule_collider` (capsule) game property. Shared by jiggle bones and game cloth.
+ * A sphere has start == end. */
 struct BL_JiggleCollider {
-  MT_Vector3 center;
+  MT_Vector3 start;
+  MT_Vector3 end;
   float radius;
 };
 

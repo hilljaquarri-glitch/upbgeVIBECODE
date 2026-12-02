@@ -1,0 +1,14 @@
+cloth = __import__('bge_game_cloth').preset_target()
+cloth.stiffness = 0.95
+cloth.bending = 0.6
+cloth.damping = 0.06
+cloth.air_drag = 0.8
+cloth.gravity = 1.0
+cloth.max_distance = 0.1
+cloth.shape_retention = 0.12
+cloth.thickness = 0.012
+cloth.speed = 1.0
+cloth.influence = 1.0
+cloth.turbulence = 0.2
+cloth.iterations = 8
+cloth.wind = (0.0, 0.0, 0.0)

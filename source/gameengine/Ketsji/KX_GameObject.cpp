@@ -37,6 +37,7 @@
 #endif
 
 #include "KX_GameObject.h"
+#include "KX_GameCloth.h"
 
 #include "BKE_context.hh"
 #include "BKE_layer.hh"
@@ -118,6 +119,9 @@ KX_GameObject::KX_GameObject()
 
 KX_GameObject::~KX_GameObject()
 {
+  delete m_gameCloth;
+  m_gameCloth = nullptr;
+
 #ifdef WITH_PYTHON
 
   /* onRemove callbacks */
@@ -225,6 +229,17 @@ void KX_GameObject::SyncTransformWithDepsgraph()
 void KX_GameObject::ForceIgnoreParentTx()
 {
   m_forceIgnoreParentTx = true;
+}
+
+bool KX_GameObject::HasGameCloth()
+{
+  if (!m_gameClothChecked) {
+    m_gameClothChecked = true;
+    if (KX_GameCloth::IsEnabled(m_pBlenderObject)) {
+      m_gameCloth = new KX_GameCloth();
+    }
+  }
+  return m_gameCloth != nullptr;
 }
 
 /* Before BKE_scene_graph_update_tagged */
@@ -963,6 +978,10 @@ void KX_GameObject::SetPlayMode(short layer, short mode)
 
 void KX_GameObject::ProcessReplica()
 {
+  /* Cloth state belongs to the original object, replicas simulate on their own. */
+  m_gameCloth = nullptr;
+  m_gameClothChecked = false;
+
   KX_PythonProxy::ProcessReplica();
 
   ReplicateBlenderObject();
