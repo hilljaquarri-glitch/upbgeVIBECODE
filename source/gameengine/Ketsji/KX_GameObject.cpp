@@ -38,6 +38,7 @@
 
 #include "KX_GameObject.h"
 #include "KX_GameCloth.h"
+#include "KX_GameHair.h"
 
 #include "BKE_context.hh"
 #include "BKE_layer.hh"
@@ -121,6 +122,8 @@ KX_GameObject::~KX_GameObject()
 {
   delete m_gameCloth;
   m_gameCloth = nullptr;
+  delete m_gameHair;
+  m_gameHair = nullptr;
 
 #ifdef WITH_PYTHON
 
@@ -240,6 +243,17 @@ bool KX_GameObject::HasGameCloth()
     }
   }
   return m_gameCloth != nullptr;
+}
+
+bool KX_GameObject::HasGameHair()
+{
+  if (!m_gameHairChecked) {
+    m_gameHairChecked = true;
+    if (KX_GameHair::IsEnabled(m_pBlenderObject)) {
+      m_gameHair = new KX_GameHair();
+    }
+  }
+  return m_gameHair != nullptr;
 }
 
 /* Before BKE_scene_graph_update_tagged */
@@ -981,6 +995,8 @@ void KX_GameObject::ProcessReplica()
   /* Cloth state belongs to the original object, replicas simulate on their own. */
   m_gameCloth = nullptr;
   m_gameClothChecked = false;
+  m_gameHair = nullptr;
+  m_gameHairChecked = false;
 
   KX_PythonProxy::ProcessReplica();
 

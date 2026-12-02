@@ -69,6 +69,7 @@
 #include "BL_ArmatureObject.h"
 #include "BL_JiggleBones.h"
 #include "KX_GameCloth.h"
+#include "KX_GameHair.h"
 
 #include <algorithm>
 #include <cmath>
@@ -2585,7 +2586,7 @@ void KX_Scene::UpdateGameCloth(blender::Depsgraph *depsgraph, bool before_depsgr
     /* Re-evaluate cloth meshes so the cloth input is this frame's skinned pose and not our
      * previous output. */
     for (KX_GameObject *gameobj : GetObjectList()) {
-      if (gameobj->HasGameCloth()) {
+      if (gameobj->HasGameCloth() || gameobj->HasGameHair()) {
         DEG_id_tag_update(&gameobj->GetBlenderObject()->id, ID_RECALC_GEOMETRY);
       }
     }
@@ -2600,14 +2601,21 @@ void KX_Scene::UpdateGameCloth(blender::Depsgraph *depsgraph, bool before_depsgr
   std::vector<BL_JiggleCollider> colliders;
   bool collidersGathered = false;
   for (KX_GameObject *gameobj : GetObjectList()) {
-    if (!gameobj->HasGameCloth()) {
+    const bool cloth = gameobj->HasGameCloth();
+    const bool hair = gameobj->HasGameHair();
+    if (!cloth && !hair) {
       continue;
     }
     if (!collidersGathered) {
       collidersGathered = true;
       GatherPhysicsColliders(colliders);
     }
-    gameobj->GetGameCloth()->Step(gameobj, depsgraph, m_lastClothTime, colliders);
+    if (cloth) {
+      gameobj->GetGameCloth()->Step(gameobj, depsgraph, m_lastClothTime, colliders);
+    }
+    if (hair) {
+      gameobj->GetGameHair()->Step(gameobj, depsgraph, m_lastClothTime, colliders);
+    }
   }
 }
 

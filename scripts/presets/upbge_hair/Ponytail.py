@@ -1,0 +1,12 @@
+hair = __import__('bge_game_hair').preset_target()
+hair.stiffness = 0.35
+hair.tip_softness = 0.95
+hair.damping = 0.03
+hair.air_drag = 1.0
+hair.gravity = 1.0
+hair.follow_damping = 0.85
+hair.thickness = 0.006
+hair.speed = 1.0
+hair.influence = 1.0
+hair.turbulence = 0.3
+hair.wind = (0.0, 0.0, 0.0)

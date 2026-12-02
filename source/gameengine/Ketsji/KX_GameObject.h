@@ -83,6 +83,7 @@ void KX_GameObject_Mathutils_Callback_Init(void);
  * KX_GameObject is the main class for dynamic objects.
  */
 class KX_GameCloth;
+class KX_GameHair;
 
 class KX_GameObject : public SCA_IObject {
   Py_Header
@@ -112,6 +113,9 @@ class KX_GameObject : public SCA_IObject {
   /// Real-time game cloth state, lazily created when the object has Game Cloth enabled.
   KX_GameCloth *m_gameCloth = nullptr;
   bool m_gameClothChecked = false;
+  /// Real-time strand hair state, lazily created when the Curves object has Game Hair enabled.
+  KX_GameHair *m_gameHair = nullptr;
+  bool m_gameHairChecked = false;
   short m_previousLodLevel;
   bool m_isUpbgeDupliBase;
   bool m_isUpbgeDupliInstance;
@@ -377,6 +381,12 @@ class KX_GameObject : public SCA_IObject {
   KX_GameCloth *GetGameCloth()
   {
     return m_gameCloth;
+  }
+  /// True if this object is a hair (Curves) object with Game Hair enabled (checked once).
+  bool HasGameHair();
+  KX_GameHair *GetGameHair()
+  {
+    return m_gameHair;
   }
 
   /**
