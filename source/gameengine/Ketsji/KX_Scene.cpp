@@ -66,6 +66,7 @@
 #include "wm_event_system.hh"
 #include "xr/wm_xr.hh"
 
+#include "BKE_idprop.hh"
 #include "BL_ArmatureObject.h"
 #include "BL_JiggleBones.h"
 #include "KX_GameCloth.h"
@@ -1034,8 +1035,7 @@ void KX_Scene::RenderAfterCameraSetup(KX_Camera *cam,
   /* Disable some post processing effects for overlay collections render pass */
   OverlayPassDisableEffects(depsgraph, cam, is_overlay_pass);
 
-  short samples_per_frame = min_ii(scene->gm.samples_per_frame, scene->eevee.taa_samples);
-  samples_per_frame = max_ii(samples_per_frame, 1);
+  const short samples_per_frame = GetSamplesPerFrame(!is_overlay_pass && is_last_render_pass);
 
   for (short i = 0; i < samples_per_frame; i++) {
     if (background_fb) {
@@ -2572,6 +2572,70 @@ void KX_Scene::LogicBeginFrame(double curtime, double framestep)
 void KX_Scene::AddAnimatedObject(KX_GameObject *gameobj)
 {
   CM_ListAddIfNotFound(m_animatedlist, gameobj);
+}
+
+short KX_Scene::GetSamplesPerFrame(bool update_controller)
+{
+  blender::Scene *scene = GetBlenderScene();
+  short fixed = short(min_ii(scene->gm.samples_per_frame, scene->eevee.taa_samples));
+  fixed = short(max_ii(fixed, 1));
+
+  /* Settings authored in scripts/startup/bge_performance.py (Scene.upbge_performance). */
+  const blender::IDProperty *grp = nullptr;
+  if (scene->id.system_properties) {
+    grp = blender::IDP_GetPropertyFromGroup_null(scene->id.system_properties,
+                                                 "upbge_performance");
+  }
+  auto get = [&](const char *name, double def) -> double {
+    if (!grp || grp->type != blender::IDP_GROUP) {
+      return def;
+    }
+    const blender::IDProperty *p = blender::IDP_GetPropertyFromGroup_null(grp, name);
+    if (!p) {
+      return def;
+    }
+    switch (p->type) {
+      case blender::IDP_FLOAT:
+        return IDP_float_get(p);
+      case blender::IDP_DOUBLE:
+        return IDP_double_get(p);
+      case blender::IDP_INT:
+        return IDP_int_get(p);
+      case blender::IDP_BOOLEAN:
+        return IDP_bool_get(p) ? 1.0 : 0.0;
+      default:
+        return def;
+    }
+  };
+
+  if (get("adaptive_samples", 0.0) == 0.0) {
+    return fixed;
+  }
+
+  KX_KetsjiEngine *engine = KX_GetActiveEngine();
+  const int maxSamples = max_ii(1,
+                                min_ii(int(get("max_samples", 8.0)), scene->eevee.taa_samples));
+  double targetFps = get("target_fps", 0.0);
+  if (targetFps <= 0.0) {
+    targetFps = engine->GetFlag(KX_KetsjiEngine::FIXED_FRAMERATE) ? engine->GetTicRate() : 60.0;
+  }
+
+  if (update_controller) {
+    const double budget = 1.0 / std::max(targetFps, 1.0);
+    const double busy = engine->GetLastFrameBusyTime();
+    if (busy > 0.0) {
+      if (busy > budget * 0.92) {
+        /* Over budget: back off quickly. */
+        m_adaptiveSamples = std::max(1.0f, m_adaptiveSamples * 0.7f);
+      }
+      else if (busy < budget * 0.6) {
+        /* Plenty of headroom: add quality slowly. */
+        m_adaptiveSamples = std::min(float(maxSamples), m_adaptiveSamples + 0.25f);
+      }
+    }
+  }
+  m_adaptiveSamples = std::clamp(m_adaptiveSamples, 1.0f, float(maxSamples));
+  return short(m_adaptiveSamples);
 }
 
 void KX_Scene::UpdateGameCloth(blender::Depsgraph *depsgraph, bool before_depsgraph_update)

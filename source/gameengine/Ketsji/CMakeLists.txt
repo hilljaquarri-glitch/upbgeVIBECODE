@@ -93,6 +93,7 @@ set(SRC
   KX_PyMath.cpp
   KX_PythonComponent.cpp
   KX_PythonProxyManager.cpp
+  KX_PreciseSleep.cpp
   KX_PythonInit.cpp
   KX_PythonInitTypes.cpp
   KX_PythonMain.cpp
@@ -151,6 +152,7 @@ set(SRC
   KX_PyMath.h
   KX_PythonComponent.h
   KX_PythonProxyManager.h
+  KX_PreciseSleep.h
   KX_PythonInit.h
   KX_PythonInitTypes.h
   KX_PythonMain.h

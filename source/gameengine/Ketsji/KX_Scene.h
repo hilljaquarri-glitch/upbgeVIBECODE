@@ -145,6 +145,8 @@ class KX_Scene : public KX_PythonProxy, public SCA_IScene {
   /// Frame time of the last game cloth step (cloth steps once per frame, not per render pass).
   double m_lastClothTime = -1.0;
   bool m_clothStepPending = false;
+  /// Adaptive samples per frame controller state (see RenderAfterCameraSetup).
+  float m_adaptiveSamples = 1.0f;
   /*************************************************/
 
   RAS_BucketManager *m_bucketmanager;
@@ -430,6 +432,9 @@ class KX_Scene : public KX_PythonProxy, public SCA_IScene {
   void GatherPhysicsColliders(std::vector<struct BL_JiggleCollider> &colliders);
   /// Step real-time game cloth right after depsgraph evaluation (once per frame).
   void UpdateGameCloth(blender::Depsgraph *depsgraph, bool before_depsgraph_update);
+  /// EEVEE passes to render this frame: fixed "Samples per frame", or adaptive to the frame
+  /// budget when Scene.upbge_performance.adaptive_samples is enabled.
+  short GetSamplesPerFrame(bool update_controller);
 
   void LogicEndFrame();
 

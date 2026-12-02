@@ -177,6 +177,11 @@ class KX_KetsjiEngine {
   /// slower than real-time.
   double m_timescale;
   double m_previousRealTime;
+  /// Frame limiter bookkeeping: time slept since the last Render() and real busy time
+  /// (frame interval minus sleep) of the last rendered frame. Used by adaptive samples.
+  double m_sleptSinceRender = 0.0;
+  double m_lastRenderClock = -1.0;
+  double m_lastFrameBusyTime = 0.0;
   /// used to fix deltaTime if there is a large variation in the value.
   double m_previous_deltaTime;
   /// used to control strange behavior in clockTime physics when starting the game.
@@ -408,6 +413,11 @@ class KX_KetsjiEngine {
    * Gets the number of logic updates per second.
    */
   double GetTicRate();
+  /// Real time spent working (not sleeping in the frame limiter) on the last frame, seconds.
+  double GetLastFrameBusyTime() const
+  {
+    return m_lastFrameBusyTime;
+  }
   /**
    * Sets the number of logic updates per second.
    */

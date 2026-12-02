@@ -38,6 +38,8 @@
 
 #include <fmt/format.h>
 
+#include <algorithm>
+
 #include "BLI_rect.hh"
 #include "DNA_scene_types.h"
 #include "../draw/intern/draw_command.hh"
@@ -51,6 +53,7 @@
 #include "KX_Camera.h"
 #include "KX_Globals.h"
 #include "KX_NetworkMessageScene.h"
+#include "KX_PreciseSleep.h"
 #include "KX_PythonInit.h"  // for updatePythonJoysticks
 #include "PHY_IPhysicsEnvironment.h"
 #include "RAS_FrameBuffer.h"
@@ -444,16 +447,19 @@ KX_KetsjiEngine::FrameTimes KX_KetsjiEngine::GetFrameTimes()
   if (frames > 0) {
     m_previousRealTime = m_clockTime;
   }
-  //// Else in case of fixed framerate, try to sleep until the next frame.
-  // else if (m_flags & FIXED_FRAMERATE) {
-  //  const double sleeptime = timestep - dt - 1.0e-3;
-  //  /* If the remaining time is greater than 1ms (sleep resolution) sleep this thread.
-  //   * The other 1ms will be busy wait.
-  //   */
-  //  if (sleeptime > 0.0) {
-  //    std::this_thread::sleep_for(std::chrono::nanoseconds((long)(sleeptime * 1.0e9)));
-  //  }
-  //}
+  /* Fixed framerate and the next frame is not due yet: sleep instead of busy waiting.
+   * Previously the main loop spun on NextFrame() until the frame was due, keeping a whole
+   * CPU core at 100%. We sleep until ~1 ms before the deadline with a high resolution timer;
+   * the main loop finishes the (short) wait so frame pacing stays accurate. */
+  else if ((m_flags & FIXED_FRAMERATE) && !(m_flags & USE_EXTERNAL_CLOCK)) {
+    const double remaining = (1.0 / m_ticrate) - dt;
+    const double margin = 1.0e-3;
+    if (remaining > margin) {
+      const double sleepStart = m_clock.GetTimeSecond();
+      KX_PreciseSleep(remaining - margin);
+      m_sleptSinceRender += m_clock.GetTimeSecond() - sleepStart;
+    }
+  }
 
   // Frame time with time scale.
   const double framestep = timestep * m_timescale;
@@ -698,6 +704,16 @@ bool KX_KetsjiEngine::GetFrameRenderData(std::vector<FrameRenderData> &frameData
 
 void KX_KetsjiEngine::Render()
 {
+  /* Busy time of the previous frame (interval between renders minus limiter sleep). */
+  {
+    const double now = m_clock.GetTimeSecond();
+    if (m_lastRenderClock >= 0.0) {
+      m_lastFrameBusyTime = std::max(0.0, (now - m_lastRenderClock) - m_sleptSinceRender);
+    }
+    m_lastRenderClock = now;
+    m_sleptSinceRender = 0.0;
+  }
+
   m_logger.StartLog(tc_rasterizer);
 
   BeginFrame();
