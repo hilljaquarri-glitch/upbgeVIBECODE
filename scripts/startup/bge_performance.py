@@ -153,6 +153,45 @@ class UPBGE_PerformanceSettings(PropertyGroup):
                     "when Use Frame Rate is on, else 60",
         default=0.0, min=0.0, soft_max=240.0,
     )
+    # Culling + physics LOD (read by KX_PhysicsCulling). Defaults match the C++ ones.
+    cull_hidden: BoolProperty(
+        name="Cull Hidden",
+        description="Hidden objects (setVisible False) stop simulating cloth, hair and jiggle "
+                    "bones, and armatures whose meshes are all hidden stop evaluating their "
+                    "pose (animation time keeps running)",
+        default=True,
+    )
+    cull_offscreen: BoolProperty(
+        name="Cull Off-screen Physics",
+        description="Cloth, hair and jiggle bones outside the camera view stop simulating",
+        default=True,
+    )
+    cull_offscreen_animation: BoolProperty(
+        name="Cull Off-screen Animation",
+        description="Armatures outside the camera view skip pose evaluation. Off-screen "
+                    "characters can still cast visible shadows, and scripts reading bone "
+                    "positions get the last visible pose",
+        default=False,
+    )
+    physics_lod: BoolProperty(
+        name="Physics LOD",
+        description="Simulate cloth and hair at half rate at medium distance and quarter "
+                    "rate far away (fixed internal step, same look at every rate)",
+        default=True,
+    )
+    lod_near: FloatProperty(
+        name="Full Rate Within", default=8.0, min=0.0, soft_max=100.0, subtype='DISTANCE',
+        description="Closer than this to the camera: simulated every frame",
+    )
+    lod_far: FloatProperty(
+        name="Quarter Rate Beyond", default=25.0, min=0.0, soft_max=200.0, subtype='DISTANCE',
+        description="Farther than this: simulated every 4th frame (half rate in between)",
+    )
+    free_after: FloatProperty(
+        name="Free Memory After", default=10.0, min=0.0, soft_max=120.0, subtype='TIME_ABSOLUTE',
+        description="Release the cloth/hair solver memory of objects culled this long "
+                    "(seconds). They restart from the animated pose when visible again",
+    )
     max_samples: IntProperty(
         name="Max Samples",
         description="Maximum EEVEE passes per frame when there is headroom "
@@ -228,6 +267,18 @@ class UPBGE_PT_game_performance(Panel):
             box.prop(gs, "samp_per_frame", text="Fixed Samples per Frame")
             if gs.samp_per_frame > 1:
                 box.label(text="Each sample redraws the whole scene every frame", icon='ERROR')
+
+        box = layout.column(align=True)
+        box.box().label(text="Culling & Physics LOD")
+        box.prop(perf, "cull_hidden")
+        box.prop(perf, "cull_offscreen")
+        box.prop(perf, "cull_offscreen_animation")
+        box.prop(perf, "physics_lod")
+        sub = box.column(align=True)
+        sub.active = perf.physics_lod
+        sub.prop(perf, "lod_near")
+        sub.prop(perf, "lod_far")
+        box.prop(perf, "free_after")
 
         if gs is not None and hasattr(gs, "show_framerate_profile"):
             layout.prop(gs, "show_framerate_profile", text="Show Framerate and Profile")

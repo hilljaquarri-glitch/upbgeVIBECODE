@@ -84,6 +84,8 @@ class BL_ArmatureObject : public KX_GameObject {
   /// Raw pointer on purpose: replicas are copy-constructed and get their own in ProcessReplica.
   BL_JiggleBones *m_jiggle;
   bool m_jiggleChecked;
+  /// Pose evaluation skipped this frame (hidden / off-screen animation culling).
+  bool m_animationCulled = false;
 
  public:
   BL_ArmatureObject();
@@ -115,6 +117,14 @@ class BL_ArmatureObject : public KX_GameObject {
   void UpdateJiggle(double curtime, const std::vector<BL_JiggleCollider> &colliders);
   /// Snap jiggle particles back to the animated pose (python: resetJiggle()).
   void ResetJiggle();
+  void SetAnimationCulled(bool culled)
+  {
+    m_animationCulled = culled;
+  }
+  bool IsAnimationCulled() const
+  {
+    return m_animationCulled;
+  }
   /// Immediately evaluate pose matrices from the current channel values.
   void EvaluatePoseNow();
   /// Tag the armature so CPU skinned meshes get the new pose.

@@ -45,6 +45,7 @@
 #include "RAS_FramingManager.h"
 #include "RAS_Rect.h"
 #include "SCA_IScene.h"
+#include "KX_PhysicsCulling.h"
 #include "SG_Frustum.h"
 #include "SG_Node.h"
 
@@ -147,6 +148,8 @@ class KX_Scene : public KX_PythonProxy, public SCA_IScene {
   bool m_clothStepPending = false;
   /// Adaptive samples per frame controller state (see RenderAfterCameraSetup).
   float m_adaptiveSamples = 1.0f;
+  /// Visibility culling + distance LOD for jiggle bones, game cloth/hair and animation.
+  KX_PhysicsCulling m_physicsCulling;
   /*************************************************/
 
   RAS_BucketManager *m_bucketmanager;

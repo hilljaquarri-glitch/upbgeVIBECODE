@@ -34,6 +34,7 @@
 #include <vector>
 
 #include "BL_JiggleBones.h" /* BL_JiggleCollider */
+#include "KX_PhysicsCulling.h"
 
 namespace blender {
 struct Object;
@@ -66,12 +67,26 @@ class KX_GameCloth {
   /** True when the blender object is a mesh with `upbge_cloth.enabled`. */
   static bool IsEnabled(blender::Object *ob);
 
+  /** \a simulate false: reuse the last simulated offsets on top of the current skin (LOD
+   * skipped frame). \a level reduces solver iterations with distance. */
   void Step(KX_GameObject *owner,
             blender::Depsgraph *depsgraph,
             double curtime,
-            const std::vector<BL_JiggleCollider> &colliders);
+            const std::vector<BL_JiggleCollider> &colliders,
+            bool simulate,
+            KX_SimLevel level);
 
   void Reset();
+
+  /** Free all solver memory (object hidden for a long time). Rebuilt when needed again. */
+  void ReleaseMemory();
+
+  /** World bounding sphere of the last frame, false if unknown. */
+  bool GetBounds(MT_Vector3 &r_center, float &r_radius) const;
+
+  /* Culling bookkeeping used by KX_Scene. */
+  KX_SimLevel m_level = KX_SimLevel::FULL;
+  double m_culledSince = -1.0;
 
  private:
   struct Constraint {
@@ -97,8 +112,19 @@ class KX_GameCloth {
   std::vector<float> m_prev;
   std::vector<float> m_skin;
   std::vector<float> m_prevSkin;
+  std::vector<float> m_skinNow; /* this frame's skin (also on skipped frames) */
+  std::vector<float> m_offset;  /* simulated - skinned, per sim vertex, world space */
+
+  /* Sleeping: the cloth rests and the body doesn't move -> no solve. */
+  int m_stillFrames = 0;
+  bool m_sleeping = false;
+
+  bool m_hasBounds = false;
+  float m_boundsCenter[3] = {0, 0, 0};
+  float m_boundsRadius = 0.0f;
 
   double m_lastTime = 0.0;
+  float m_accumulator = 0.0f; /* fixed step time accumulator */
   bool m_hasTime = false;
   bool m_initialized = false;
   float m_lastObjectPos[3] = {0, 0, 0};

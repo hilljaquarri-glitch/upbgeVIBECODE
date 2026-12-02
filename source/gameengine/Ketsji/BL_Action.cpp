@@ -541,6 +541,14 @@ void BL_Action::UpdateArmatureAnimation(float curtime,
   BL_ArmatureObject *obj = (BL_ArmatureObject *)m_obj;
   KX_Scene *scene = m_obj->GetScene();
 
+  /* Animation culling (hidden / off-screen): the action time keeps advancing (BL_Action
+   * frame bookkeeping is done by the caller) but no pose is evaluated or sent to the
+   * depsgraph. The pose is correct again on the first frame the armature is visible. */
+  if (obj->IsAnimationCulled()) {
+    obj->UpdateTimestep(curtime);
+    return;
+  }
+
   bool gpu_skinning = armature_gpu_skinning(obj);
 
   obj->RemapParentChildren();

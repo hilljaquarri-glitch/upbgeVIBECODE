@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cfloat>
 #include <cstring>
 
 #include "BKE_attribute.hh"
@@ -82,6 +83,10 @@ inline float *at(std::vector<float> &v, int64_t i)
 {
   return &v[size_t(i) * 3];
 }
+inline const float *at(const std::vector<float> &v, int64_t i)
+{
+  return &v[size_t(i) * 3];
+}
 inline float len3(const float d[3])
 {
   return std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
@@ -102,6 +107,30 @@ void KX_GameHair::Reset()
 {
   m_initialized = false;
   m_hasTime = false;
+}
+
+void KX_GameHair::ReleaseMemory()
+{
+  std::vector<float>().swap(m_pos);
+  std::vector<float>().swap(m_prev);
+  std::vector<float>().swap(m_target);
+  std::vector<float>().swap(m_prevTarget);
+  std::vector<float>().swap(m_pointStiffness);
+  std::vector<float>().swap(m_targetNow);
+  std::vector<float>().swap(m_offset);
+  m_numPoints = -1;
+  m_numCurves = -1;
+  Reset();
+}
+
+bool KX_GameHair::GetBounds(MT_Vector3 &r_center, float &r_radius) const
+{
+  if (!m_hasBounds) {
+    return false;
+  }
+  r_center = MT_Vector3(m_boundsCenter[0], m_boundsCenter[1], m_boundsCenter[2]);
+  r_radius = m_boundsRadius;
+  return true;
 }
 
 bool KX_GameHair::ReadSettings(Object *ob)
@@ -129,7 +158,8 @@ bool KX_GameHair::ReadSettings(Object *ob)
 void KX_GameHair::Step(KX_GameObject *owner,
                        Depsgraph *depsgraph,
                        double curtime,
-                       const std::vector<BL_JiggleCollider> &colliders)
+                       const std::vector<BL_JiggleCollider> &colliders,
+                       bool simulate)
 {
   Object *ob = owner->GetBlenderObject();
   if (!ob || !ReadSettings(ob)) {
@@ -172,40 +202,73 @@ void KX_GameHair::Step(KX_GameObject *owner,
     m_prev.assign(size_t(numPoints) * 3, 0.0f);
     m_target.assign(size_t(numPoints) * 3, 0.0f);
     m_prevTarget.assign(size_t(numPoints) * 3, 0.0f);
+    m_targetNow.assign(size_t(numPoints) * 3, 0.0f);
+    m_offset.assign(size_t(numPoints) * 3, 0.0f);
     m_initialized = false;
   }
 
   const KX_GameHairSettings &s = m_settings;
 
+  /* Skipped (LOD) frames don't consume time; long gaps (culled) restart from the groom. */
+  if (m_hasTime && curtime - m_lastTime > 0.5) {
+    m_initialized = false;
+    m_hasTime = false;
+  }
   if (!m_hasTime) {
     m_lastTime = curtime;
     m_hasTime = true;
   }
-  float dt = float(curtime - m_lastTime);
-  m_lastTime = curtime;
-  dt = std::min(dt, 1.0f / 15.0f) * std::max(0.0f, s.speed);
+  float dt = 0.0f;
+  if (simulate) {
+    dt = float(curtime - m_lastTime);
+    m_lastTime = curtime;
+    dt = std::min(dt, 1.0f / 15.0f) * std::max(0.0f, s.speed);
+  }
 
-  /* Styled + surface-deformed positions of this frame, in world space. */
+  /* Styled + surface-deformed positions of this frame, in world space (+ bounds). */
   const Span<float3> evalPos = curves.positions();
-  m_prevTarget.swap(m_target);
   threading::parallel_for(IndexRange(numPoints), 4096, [&](const IndexRange range) {
     for (const int64_t i : range) {
       const float l[3] = {evalPos[i].x * S[0], evalPos[i].y * S[1], evalPos[i].z * S[2]};
-      float *w = at(m_target, i);
+      float *w = at(m_targetNow, i);
       for (int r = 0; r < 3; r++) {
         w[r] = R[r][0] * l[0] + R[r][1] * l[1] + R[r][2] * l[2] + T[r];
       }
     }
   });
+  {
+    float mn[3] = {FLT_MAX, FLT_MAX, FLT_MAX}, mx[3] = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
+    for (int64_t i = 0; i < numPoints; i++) {
+      const float *w = at(m_targetNow, i);
+      for (int r = 0; r < 3; r++) {
+        mn[r] = std::min(mn[r], w[r]);
+        mx[r] = std::max(mx[r], w[r]);
+      }
+    }
+    const float ext[3] = {mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]};
+    for (int r = 0; r < 3; r++) {
+      m_boundsCenter[r] = (mn[r] + mx[r]) * 0.5f;
+    }
+    m_boundsRadius = len3(ext) * 0.5f;
+    m_hasBounds = true;
+  }
+  if (simulate) {
+    m_prevTarget.swap(m_target);
+    m_target.swap(m_targetNow);
+  }
 
   const float objMove[3] = {T[0] - m_lastObjectPos[0], T[1] - m_lastObjectPos[1],
                             T[2] - m_lastObjectPos[2]};
   const bool teleported = m_initialized && len3(objMove) > 2.0f;
   memcpy(m_lastObjectPos, T, sizeof(T));
   if (!m_initialized || teleported) {
+    if (!simulate) {
+      m_target = m_targetNow;
+    }
     m_pos = m_target;
     m_prev = m_target;
     m_prevTarget = m_target;
+    std::fill(m_offset.begin(), m_offset.end(), 0.0f);
     m_initialized = true;
   }
 
@@ -226,9 +289,15 @@ void KX_GameHair::Step(KX_GameObject *owner,
     });
   }
 
-  if (dt > 0.0f) {
-    const int substeps = std::clamp(int(std::ceil(dt / (1.0f / 90.0f))), 1, 4);
-    const float h = dt / float(substeps);
+  if (simulate && dt > 0.0f) {
+    /* Fixed internal step (1/90 s) with a time accumulator, like game physics engines:
+     * the result is the same at 30 or 144 FPS and at reduced LOD rates. Up to 8 steps per
+     * call (a quarter rate frame at 60 FPS needs 6). */
+    constexpr float kStep = 1.0f / 90.0f;
+    m_accumulator = std::min(m_accumulator + dt, 8.0f * kStep);
+    const int substeps = std::max(1, int(m_accumulator / kStep));
+    m_accumulator = std::max(0.0f, m_accumulator - float(substeps) * kStep);
+    const float h = kStep;
     const float gz = -9.81f * s.gravity;
     const float damp = 1.0f - std::clamp(s.damping, 0.0f, 1.0f);
     const float drag = std::max(0.0f, s.air_drag);
@@ -381,6 +450,18 @@ void KX_GameHair::Step(KX_GameObject *owner,
     });
   }
 
+  if (simulate) {
+    threading::parallel_for(IndexRange(numPoints), 8192, [&](const IndexRange range) {
+      for (const int64_t i : range) {
+        const float *x = at(m_pos, i), *tg = at(m_target, i);
+        float *o = at(m_offset, i);
+        for (int k = 0; k < 3; k++) {
+          o[k] = x[k] - tg[k];
+        }
+      }
+    });
+  }
+
   /* Write back (object space) into the evaluated curves, before drawing. */
   float Rt[3][3];
   for (int i = 0; i < 3; i++) {
@@ -389,13 +470,15 @@ void KX_GameHair::Step(KX_GameObject *owner,
     }
   }
   const float influence = std::clamp(s.influence, 0.0f, 1.0f);
+  /* After the swap on simulated frames the current groom lives in m_target. */
+  const std::vector<float> &targetCur = simulate ? m_target : m_targetNow;
   MutableSpan<float3> out = curves.positions_for_write();
   threading::parallel_for(IndexRange(numPoints), 4096, [&](const IndexRange range) {
     for (const int64_t i : range) {
-      const float *x = at(m_pos, i), *tg = at(m_target, i);
+      const float *tg = at(targetCur, i), *o = at(m_offset, i);
       float w[3];
       for (int k = 0; k < 3; k++) {
-        w[k] = tg[k] + (x[k] - tg[k]) * influence - T[k];
+        w[k] = tg[k] + o[k] * influence - T[k];
       }
       out[i] = float3((Rt[0][0] * w[0] + Rt[0][1] * w[1] + Rt[0][2] * w[2]) / S[0],
                       (Rt[1][0] * w[0] + Rt[1][1] * w[1] + Rt[1][2] * w[2]) / S[1],

@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cfloat>
 #include <cstring>
 #include <iostream>
 #include <unordered_set>
@@ -131,6 +132,35 @@ void KX_GameCloth::Reset()
 {
   m_initialized = false;
   m_hasTime = false;
+  m_sleeping = false;
+  m_stillFrames = 0;
+}
+
+void KX_GameCloth::ReleaseMemory()
+{
+  std::vector<Constraint>().swap(m_constraints);
+  std::vector<float>().swap(m_weight);
+  std::vector<int>().swap(m_simVerts);
+  std::vector<float>().swap(m_pos);
+  std::vector<float>().swap(m_prev);
+  std::vector<float>().swap(m_skin);
+  std::vector<float>().swap(m_prevSkin);
+  std::vector<float>().swap(m_skinNow);
+  std::vector<float>().swap(m_offset);
+  m_numVerts = 0;
+  m_numEdges = -1;
+  m_builtGroup.clear();
+  Reset();
+}
+
+bool KX_GameCloth::GetBounds(MT_Vector3 &r_center, float &r_radius) const
+{
+  if (!m_hasBounds) {
+    return false;
+  }
+  r_center = MT_Vector3(m_boundsCenter[0], m_boundsCenter[1], m_boundsCenter[2]);
+  r_radius = m_boundsRadius;
+  return true;
 }
 
 bool KX_GameCloth::ReadSettings(Object *ob)
@@ -282,12 +312,16 @@ void KX_GameCloth::Build(Object *ob, Mesh *me, const float scale[3])
   m_prev.assign(size_t(n) * 3, 0.0f);
   m_skin.assign(size_t(n) * 3, 0.0f);
   m_prevSkin.assign(size_t(n) * 3, 0.0f);
+  m_skinNow.assign(size_t(n) * 3, 0.0f);
+  m_offset.assign(size_t(n) * 3, 0.0f);
 }
 
 void KX_GameCloth::Step(KX_GameObject *owner,
                         Depsgraph *depsgraph,
                         double curtime,
-                        const std::vector<BL_JiggleCollider> &colliders)
+                        const std::vector<BL_JiggleCollider> &colliders,
+                        bool simulate,
+                        KX_SimLevel level)
 {
   Object *ob = owner->GetBlenderObject();
   if (!ob || !ReadSettings(ob)) {
@@ -340,27 +374,73 @@ void KX_GameCloth::Step(KX_GameObject *owner,
   const KX_GameClothSettings &s = m_settings;
   const int n = m_numVerts;
 
-  /* Time step. */
+  /* Time step. Skipped (LOD) frames don't consume time: the next simulated frame covers it.
+   * After a long gap (culled, paused) restart from the skinned pose. */
+  if (m_hasTime && curtime - m_lastTime > 0.5) {
+    m_initialized = false;
+    m_hasTime = false;
+  }
   if (!m_hasTime) {
     m_lastTime = curtime;
     m_hasTime = true;
   }
-  float dt = float(curtime - m_lastTime);
-  m_lastTime = curtime;
-  dt = std::min(dt, 1.0f / 15.0f) * std::max(0.0f, s.speed);
 
-  /* Skinned positions (this frame's depsgraph result) to world space. */
+  /* Skinned positions (this frame's depsgraph result) to world space + bounds. */
   const Span<float3> skinLocal = me->vert_positions();
-  m_prevSkin.swap(m_skin);
   threading::parallel_for(IndexRange(n), 2048, [&](const IndexRange range) {
     for (const int64_t i : range) {
       const float l[3] = {skinLocal[i].x * S[0], skinLocal[i].y * S[1], skinLocal[i].z * S[2]};
-      float *w = at(m_skin, int(i));
+      float *w = at(m_skinNow, int(i));
       for (int r = 0; r < 3; r++) {
         w[r] = R[r][0] * l[0] + R[r][1] * l[1] + R[r][2] * l[2] + T[r];
       }
     }
   });
+  {
+    float mn[3] = {FLT_MAX, FLT_MAX, FLT_MAX}, mx[3] = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
+    for (int i = 0; i < n; i++) {
+      const float *w = at(m_skinNow, i);
+      for (int r = 0; r < 3; r++) {
+        mn[r] = std::min(mn[r], w[r]);
+        mx[r] = std::max(mx[r], w[r]);
+      }
+    }
+    const float ext[3] = {mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]};
+    for (int r = 0; r < 3; r++) {
+      m_boundsCenter[r] = (mn[r] + mx[r]) * 0.5f;
+    }
+    m_boundsRadius = len3(ext) * 0.5f + s.max_distance;
+    m_hasBounds = true;
+  }
+
+  /* Sleeping: wake up as soon as the body (skin) moves or there is wind. */
+  if (m_initialized) {
+    float maxMove = 0.0f;
+    for (const int i : m_simVerts) {
+      const float *a = at(m_skinNow, i), *b = at(m_skin, i);
+      const float d[3] = {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+      maxMove = std::max(maxMove, len3(d));
+    }
+    const bool windy = s.wind[0] != 0.0f || s.wind[1] != 0.0f || s.wind[2] != 0.0f;
+    if (maxMove > 1e-4f || windy) {
+      m_sleeping = false;
+      m_stillFrames = 0;
+    }
+  }
+  if (m_sleeping) {
+    simulate = false;
+    m_lastTime = curtime; /* sleeping time is not accumulated */
+  }
+
+  float dt = 0.0f;
+  if (simulate) {
+    dt = float(curtime - m_lastTime);
+    m_lastTime = curtime;
+    dt = std::min(dt, 1.0f / 15.0f) * std::max(0.0f, s.speed);
+    /* m_prevSkin <- skin of the last simulated frame, m_skin <- this frame. */
+    m_prevSkin.swap(m_skin);
+    m_skin.swap(m_skinNow);
+  }
 
   /* (Re)initialize on first frame or after a teleport. */
   const float objMove[3] = {T[0] - m_lastObjectPos[0], T[1] - m_lastObjectPos[1],
@@ -368,21 +448,42 @@ void KX_GameCloth::Step(KX_GameObject *owner,
   const bool teleported = m_initialized && len3(objMove) > 2.0f;
   memcpy(m_lastObjectPos, T, sizeof(T));
   if (!m_initialized || teleported) {
+    if (!simulate) {
+      m_skin = m_skinNow;
+    }
     m_pos = m_skin;
     m_prev = m_skin;
     m_prevSkin = m_skin;
+    std::fill(m_offset.begin(), m_offset.end(), 0.0f);
     m_initialized = true;
+    m_sleeping = false;
+    m_stillFrames = 0;
   }
 
-  if (dt > 0.0f) {
-    const int substeps = std::clamp(int(std::ceil(dt / (1.0f / 90.0f))), 1, 4);
-    const float h = dt / float(substeps);
+  /* Distance LOD: fewer iterations far away. */
+  int iterations = s.iterations;
+  if (level == KX_SimLevel::HALF) {
+    iterations = std::max(2, (iterations * 3) / 4);
+  }
+  else if (level == KX_SimLevel::QUARTER) {
+    iterations = std::max(2, iterations / 2);
+  }
+
+  if (simulate && dt > 0.0f) {
+    /* Fixed internal step (1/90 s) with a time accumulator, like game physics engines:
+     * the result is the same at 30 or 144 FPS and at reduced LOD rates. Up to 8 steps per
+     * call (a quarter rate frame at 60 FPS needs 6). */
+    constexpr float kStep = 1.0f / 90.0f;
+    m_accumulator = std::min(m_accumulator + dt, 8.0f * kStep);
+    const int substeps = std::max(1, int(m_accumulator / kStep));
+    m_accumulator = std::max(0.0f, m_accumulator - float(substeps) * kStep);
+    const float h = kStep;
     const float gz = -9.81f * s.gravity;
     const float damp = 1.0f - std::clamp(s.damping, 0.0f, 1.0f);
     const float kStretch = 1.0f - std::pow(1.0f - std::clamp(s.stiffness, 0.0f, 0.999f),
-                                           1.0f / float(s.iterations));
+                                           1.0f / float(iterations));
     const float kBend = 1.0f - std::pow(1.0f - std::clamp(s.bending, 0.0f, 0.999f),
-                                        1.0f / float(s.iterations));
+                                        1.0f / float(iterations));
     const float retention = std::clamp(s.shape_retention, 0.0f, 1.0f);
     const float drag = std::max(0.0f, s.air_drag);
 
@@ -430,7 +531,7 @@ void KX_GameCloth::Step(KX_GameObject *owner,
       }
 
       /* 2) Distance constraints (Gauss-Seidel). */
-      for (int it = 0; it < s.iterations; it++) {
+      for (int it = 0; it < iterations; it++) {
         for (const Constraint &cn : m_constraints) {
           const float wa = (m_weight[cn.a] > 1e-4f) ? 1.0f : 0.0f;
           const float wb = (m_weight[cn.b] > 1e-4f) ? 1.0f : 0.0f;
@@ -506,6 +607,28 @@ void KX_GameCloth::Step(KX_GameObject *owner,
     }
   }
 
+  if (simulate) {
+    /* Offsets for skipped frames, and rest detection for sleeping. */
+    float maxVel = 0.0f;
+    for (const int i : m_simVerts) {
+      const float *x = at(m_pos, i), *sk = at(m_skin, i), *p = at(m_prev, i);
+      float *o = at(m_offset, i);
+      for (int k = 0; k < 3; k++) {
+        o[k] = x[k] - sk[k];
+      }
+      const float v[3] = {x[0] - p[0], x[1] - p[1], x[2] - p[2]};
+      maxVel = std::max(maxVel, len3(v));
+    }
+    if (maxVel < 2e-5f) {
+      if (++m_stillFrames > 30) {
+        m_sleeping = true;
+      }
+    }
+    else {
+      m_stillFrames = 0;
+    }
+  }
+
   /* 4) Write back into the evaluated mesh (object space), before drawing. */
   float Rt[3][3];
   for (int i = 0; i < 3; i++) {
@@ -514,14 +637,18 @@ void KX_GameCloth::Step(KX_GameObject *owner,
     }
   }
   const float influence = std::clamp(s.influence, 0.0f, 1.0f);
+  /* After the swap on simulated frames the current skin lives in m_skin. */
+  const std::vector<float> &skinCur = simulate ? m_skin : m_skinNow;
   MutableSpan<float3> out = me->vert_positions_for_write();
   threading::parallel_for(IndexRange(int64_t(m_simVerts.size())), 2048, [&](const IndexRange r) {
     for (const int64_t k : r) {
       const int i = m_simVerts[k];
-      const float *x = at(m_pos, i), *sk = at(m_skin, i);
+      /* Current skin + simulated offset (identical to the solver result on simulated frames,
+       * follows the body on skipped/sleeping frames). */
+      const float *sk = at(skinCur, i), *o = at(m_offset, i);
       float w[3];
       for (int c = 0; c < 3; c++) {
-        w[c] = sk[c] + (x[c] - sk[c]) * influence - T[c];
+        w[c] = sk[c] + o[c] * influence - T[c];
       }
       float l[3];
       for (int c = 0; c < 3; c++) {

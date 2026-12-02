@@ -2647,10 +2647,38 @@ void KX_Scene::UpdateGameCloth(blender::Depsgraph *depsgraph, bool before_depsgr
       return;
     }
     m_lastClothTime = frameTime;
-    /* Re-evaluate cloth meshes so the cloth input is this frame's skinned pose and not our
-     * previous output. */
+    m_physicsCulling.BeginFrame(this, frameTime);
+    const float freeAfter = m_physicsCulling.GetSettings().free_after;
+
+    /* Classify every cloth/hair object (hidden, off-screen, distance LOD). Culled objects are
+     * not re-evaluated nor simulated, and release their solver memory after a while.
+     * Others are re-evaluated so the input is this frame's skinned pose, not our output. */
+    auto classify = [&](KX_GameObject *gameobj, auto *solver) {
+      MT_Vector3 center = gameobj->NodeGetWorldPosition();
+      float radius = 2.0f;
+      solver->GetBounds(center, radius);
+      solver->m_level = m_physicsCulling.Classify(gameobj->GetVisible(), center, radius);
+      if (solver->m_level == KX_SimLevel::CULLED) {
+        if (solver->m_culledSince < 0.0) {
+          solver->m_culledSince = frameTime;
+        }
+        else if (freeAfter >= 0.0f && frameTime - solver->m_culledSince > freeAfter) {
+          solver->ReleaseMemory();
+        }
+        return false;
+      }
+      solver->m_culledSince = -1.0;
+      return true;
+    };
     for (KX_GameObject *gameobj : GetObjectList()) {
-      if (gameobj->HasGameCloth() || gameobj->HasGameHair()) {
+      bool tag = false;
+      if (gameobj->HasGameCloth()) {
+        tag |= classify(gameobj, gameobj->GetGameCloth());
+      }
+      if (gameobj->HasGameHair()) {
+        tag |= classify(gameobj, gameobj->GetGameHair());
+      }
+      if (tag) {
         DEG_id_tag_update(&gameobj->GetBlenderObject()->id, ID_RECALC_GEOMETRY);
       }
     }
@@ -2674,11 +2702,28 @@ void KX_Scene::UpdateGameCloth(blender::Depsgraph *depsgraph, bool before_depsgr
       collidersGathered = true;
       GatherPhysicsColliders(colliders);
     }
+    /* Stagger reduced-rate objects so they don't all simulate on the same frame. */
+    const uint32_t phase = uint32_t(reinterpret_cast<uintptr_t>(gameobj) >> 6);
     if (cloth) {
-      gameobj->GetGameCloth()->Step(gameobj, depsgraph, m_lastClothTime, colliders);
+      KX_GameCloth *c = gameobj->GetGameCloth();
+      if (c->m_level != KX_SimLevel::CULLED) {
+        c->Step(gameobj,
+                depsgraph,
+                m_lastClothTime,
+                colliders,
+                m_physicsCulling.ShouldSimulate(c->m_level, phase),
+                c->m_level);
+      }
     }
     if (hair) {
-      gameobj->GetGameHair()->Step(gameobj, depsgraph, m_lastClothTime, colliders);
+      KX_GameHair *h = gameobj->GetGameHair();
+      if (h->m_level != KX_SimLevel::CULLED) {
+        h->Step(gameobj,
+                depsgraph,
+                m_lastClothTime,
+                colliders,
+                m_physicsCulling.ShouldSimulate(h->m_level, phase + 1));
+      }
     }
   }
 }
@@ -2716,6 +2761,17 @@ void KX_Scene::GatherPhysicsColliders(std::vector<BL_JiggleCollider> &colliders)
 
 void KX_Scene::UpdateAnimations(double curtime)
 {
+  m_physicsCulling.BeginFrame(this, KX_GetActiveEngine()->GetFrameTime());
+
+  /* Animation culling: armatures whose meshes are all hidden (or off-screen if enabled)
+   * skip pose evaluation; their action time keeps running. */
+  for (KX_GameObject *gameobj : m_animatedlist) {
+    if (gameobj->GetGameObjectType() == SCA_IObject::OBJ_ARMATURE) {
+      BL_ArmatureObject *arm = static_cast<BL_ArmatureObject *>(gameobj);
+      arm->SetAnimationCulled(m_physicsCulling.CullArmatureAnimation(arm));
+    }
+  }
+
   for (KX_GameObject *gameobj : m_animatedlist) {
     if (!gameobj->IsActionsSuspended()) {
       gameobj->UpdateActionManager(curtime, true);
@@ -2734,6 +2790,18 @@ void KX_Scene::UpdateAnimations(double curtime)
     BL_ArmatureObject *arm = static_cast<BL_ArmatureObject *>(gameobj);
     if (!arm->HasJiggle()) {
       continue;
+    }
+    {
+      /* Jiggle bones are cheap: only culled (hidden / off-screen), not rate reduced, so they
+       * never flicker against an action. */
+      MT_Vector3 center;
+      float radius;
+      KX_PhysicsCulling::ArmatureBounds(arm, center, radius);
+      const bool visible = KX_PhysicsCulling::ArmatureVisible(arm);
+      if (m_physicsCulling.Classify(visible, center, radius) == KX_SimLevel::CULLED) {
+        arm->ResetJiggle(); /* restart from the animated pose when visible again */
+        continue;
+      }
     }
     if (!collidersGathered) {
       collidersGathered = true;

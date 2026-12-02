@@ -35,6 +35,7 @@
 #include <vector>
 
 #include "BL_JiggleBones.h" /* BL_JiggleCollider */
+#include "KX_PhysicsCulling.h"
 
 namespace blender {
 struct Object;
@@ -63,12 +64,25 @@ class KX_GameHair {
   /** True when the blender object is a Curves (hair) object with `upbge_hair.enabled`. */
   static bool IsEnabled(blender::Object *ob);
 
+  /** \a simulate false: reuse the last simulated offsets on top of the current groom (LOD
+   * skipped frame). */
   void Step(KX_GameObject *owner,
             blender::Depsgraph *depsgraph,
             double curtime,
-            const std::vector<BL_JiggleCollider> &colliders);
+            const std::vector<BL_JiggleCollider> &colliders,
+            bool simulate);
 
   void Reset();
+
+  /** Free all solver memory (object hidden for a long time). */
+  void ReleaseMemory();
+
+  /** World bounding sphere of the last frame, false if unknown. */
+  bool GetBounds(MT_Vector3 &r_center, float &r_radius) const;
+
+  /* Culling bookkeeping used by KX_Scene. */
+  KX_SimLevel m_level = KX_SimLevel::FULL;
+  double m_culledSince = -1.0;
 
  private:
   bool ReadSettings(blender::Object *ob);
@@ -83,8 +97,15 @@ class KX_GameHair {
   std::vector<float> m_target;
   std::vector<float> m_prevTarget;
   std::vector<float> m_pointStiffness; /* per point multiplier from "hair_stiffness" */
+  std::vector<float> m_targetNow;      /* this frame's groom (also on skipped frames) */
+  std::vector<float> m_offset;         /* simulated - groom, world space */
+
+  bool m_hasBounds = false;
+  float m_boundsCenter[3] = {0, 0, 0};
+  float m_boundsRadius = 0.0f;
 
   double m_lastTime = 0.0;
+  float m_accumulator = 0.0f; /* fixed step time accumulator */
   bool m_hasTime = false;
   bool m_initialized = false;
   float m_lastObjectPos[3] = {0, 0, 0};
